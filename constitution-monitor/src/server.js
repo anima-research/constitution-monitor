@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
 import { runMonitor, getChangelog, getVersions, getVersion, getDiff, generateDiffLLMSummary, getRunStatus, recordRunStatus } from './monitor.js';
+import { requireAdminAuth } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -119,17 +120,9 @@ app.get('/api/diff/:hash', async (req, res) => {
 
 /**
  * POST /api/monitor
- * Trigger a monitor run (protected by API key)
+ * Trigger a monitor run (protected by API key; fails closed when MONITOR_API_KEY is unset)
  */
-app.post('/api/monitor', async (req, res) => {
-  // Simple API key protection for the trigger endpoint
-  const apiKey = req.headers['x-api-key'] || req.query.key;
-  const expectedKey = process.env.MONITOR_API_KEY;
-
-  if (expectedKey && apiKey !== expectedKey) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
+app.post('/api/monitor', requireAdminAuth, async (req, res) => {
   try {
     console.log('Monitor triggered via API');
     const result = await runMonitor();
@@ -145,14 +138,8 @@ app.post('/api/monitor', async (req, res) => {
  * Regenerate LLM summaries for all diffs that are missing them
  * Use ?force=true to regenerate all summaries even if they exist
  */
-app.post('/api/regenerate-summaries', async (req, res) => {
-  const apiKey = req.headers['x-api-key'] || req.query.key;
-  const expectedKey = process.env.MONITOR_API_KEY;
+app.post('/api/regenerate-summaries', requireAdminAuth, async (req, res) => {
   const force = req.query.force === 'true';
-
-  if (expectedKey && apiKey !== expectedKey) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
 
   if (!process.env.ANTHROPIC_API_KEY) {
     return res.status(400).json({ error: 'ANTHROPIC_API_KEY not configured' });

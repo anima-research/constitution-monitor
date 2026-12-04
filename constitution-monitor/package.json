@@ -8,7 +8,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "monitor": "node src/cli.js",
-    "backfill": "node src/backfill.js"
+    "backfill": "node src/backfill.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18.0.0"
