@@ -24,7 +24,7 @@ const CONSTITUTION_URL = 'https://www.anthropic.com/constitution';
 //
 // The PRIMARY guard against recording a broken read is structural: the new
 // extractor (below) reads the structured Sanity document, so a fetch either
-// yields the whole `featureClaudeConstitution` document or fetchConstitution()
+// yields the whole constitution document or fetchConstitution()
 // throws. The "got half the page" partial read that caused the 2026-05-11
 // false "constitution removed" alarm (an artifact of the old DOM scraper)
 // cannot recur with structured extraction.
@@ -32,14 +32,14 @@ const CONSTITUTION_URL = 'https://www.anthropic.com/constitution';
 // This check is therefore only a lightweight backstop against the one
 // remaining failure mode: a structurally-valid but GUTTED read (e.g. a CMS
 // hiccup that returns an empty `chapters` array). A generous length floor
-// catches that — the real document is ~190k chars, and without the body
-// chapters it would be ~30k. We deliberately do NOT validate specific prose
+// catches that — v1 was ~190k chars and v2 is ~105k, and without the body
+// chapters either would be under 30k. We deliberately do NOT validate specific prose
 // (landmark phrases) or relative size: those would risk rejecting a genuine
 // edit (a reworded section, a real trim) as "incomplete", silently pausing
 // tracking — the wrong failure for a change monitor. We treat an actual mass
 // deletion of the constitution as implausible.
 // ---------------------------------------------------------------------------
-const MIN_CONTENT_LENGTH = 80000;
+const MIN_CONTENT_LENGTH = 40000;
 
 /**
  * Lightweight sanity check that a successful extraction isn't empty/gutted.
@@ -56,28 +56,27 @@ export function validateConstitutionContent(content) {
 // ---------------------------------------------------------------------------
 // Extraction from the RSC flight payload
 //
-// The constitution document is delivered as a Sanity object of type
-// "featureClaudeConstitution" embedded in the flight stream. Its prose is a
-// mix of Sanity Portable Text (blocks of spans) and large RSC text blobs
-// (rows of the form `<id>:T<hexlen>,<text>`) that are referenced from span
-// text values as `$<id>`. We parse the rows, locate the constitution document,
-// and walk it — resolving text-blob references and concatenating span text —
-// to reconstruct the complete document deterministically.
+// The constitution is delivered as a CMS object ({ hero, chapters, ... })
+// embedded in the flight stream. Its prose is Sanity Portable Text (blocks of
+// spans); long spans are moved out into text-blob rows (`<id>:T<hexlen>,<text>`)
+// and referenced as `$<id>`. We parse the rows, find the document by its shape
+// (its type name changed between v1 and v2), and render it one block per
+// paragraph.
 // ---------------------------------------------------------------------------
 
-// Fields of the constitution document that are NOT part of the prose
-// (audio-chapter nav, download buttons, SEO metadata, system fields).
+// Every field that holds prose, in reading order. Order is fixed here because
+// the page does not serialize keys in a stable order: following the page's own
+// order produced false "sections reordered" changes in Oct–Nov 2026.
+const FIELD_ORDER = [
+  'versionLabel', 'hero', 'chapters', 'acknowledgements',
+  'title', 'subtitle', 'prefaceTitle', 'lede', 'introduction',
+  'dropdownTitle', 'dropdownContent', 'body', 'content',
+];
+// Fields that are not prose: media, buttons, SEO metadata, system fields.
 const NON_CONTENT_FIELDS = new Set([
-  'audiobook', 'downloadCtas', 'meta', 'seo', 'slug', 'language',
-  '_id', '_type', '_rev', '_createdAt', '_updatedAt',
-]);
-// Preferred reading order for the known content fields. Any other (non-excluded)
-// fields are appended afterwards so new content sections are still captured.
-const CONTENT_FIELD_ORDER = ['hero', 'chapters', 'acknowledgements'];
-// Portable Text structural/metadata keys to skip when walking.
-const PT_SKIP_KEYS = new Set([
-  '_key', '_type', '_id', 'marks', 'markDefs', 'style', 'listItem', 'level',
-  'href', 'url', 'className', 'id', 'language', 'alt', 'asset', '_ref',
+  'audiobook', 'downloadCtas', 'ctas', 'meta', 'seo', 'slug', 'language',
+  'image', 'video', 'pictogram', 'asset', 'alt', 'href', 'url', 'className',
+  'id', 'marks', 'markDefs', 'style', 'listItem', 'level',
 ]);
 
 /** Concatenate the decoded strings from all `self.__next_f.push([n,"..."])` calls. */
@@ -134,57 +133,67 @@ function parseFlightRows(flight) {
   return rows;
 }
 
-/** Recursively find the first object with the given `_type`. */
-function findByType(node, type) {
+/** Recursively find the constitution document: an object with a hero and chapters. */
+function findConstitutionDoc(node) {
   if (node == null || typeof node !== 'object') return null;
-  if (!Array.isArray(node) && node._type === type) return node;
-  for (const v of (Array.isArray(node) ? node : Object.values(node))) {
-    const found = findByType(v, type);
+  if (node.hero && Array.isArray(node.chapters)) return node;
+  for (const v of Object.values(node)) {
+    const found = findConstitutionDoc(v);
     if (found) return found;
   }
   return null;
 }
 
-/** Walk the constitution document, resolving text-blob refs + Portable Text. */
+/** Render the document as plain text, one block per paragraph. */
 function renderConstitutionDoc(doc, tBlobs) {
-  const out = [];
-  const pushString = (v) => {
-    const ref = /^\$([0-9a-f]+)$/i.exec(v);
-    if (ref) { // RSC reference to a text blob
-      if (tBlobs.has(ref[1])) out.push(tBlobs.get(ref[1]));
-      return;
-    }
-    if (v.startsWith('$')) return; // other RSC sentinel/component reference
-    out.push(v);
+  const paragraphs = [];
+  const resolve = (s) => {
+    const ref = /^\$([0-9a-f]+)$/i.exec(s);
+    if (ref) return tBlobs.get(ref[1]) ?? '';
+    return s.startsWith('$') ? '' : s; // other RSC sentinel, e.g. "$undefined"
+  };
+  const push = (text) => {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (clean) paragraphs.push(clean);
+  };
+  const rank = (k) => {
+    const i = FIELD_ORDER.indexOf(k);
+    return i < 0 ? FIELD_ORDER.length : i;
   };
   const walk = (v) => {
-    if (v == null) return;
-    if (typeof v === 'string') { pushString(v); return; }
-    if (Array.isArray(v)) {
-      // RSC element: ["$", type, key, props]
-      if (v[0] === '$' && v.length >= 4 && v[3] && typeof v[3] === 'object') { walk(v[3].children); return; }
-      for (const x of v) walk(x);
+    if (typeof v === 'string') { push(resolve(v)); return; }
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (v == null || typeof v !== 'object') return;
+    if (v._type === 'block') {
+      push((v.children || []).map((c) => (typeof c.text === 'string' ? resolve(c.text) : '')).join(''));
       return;
     }
-    if (typeof v === 'object') {
-      if (v._type === 'span' && typeof v.text === 'string') { pushString(v.text); return; }
-      if (v._type === 'block' && Array.isArray(v.children)) {
-        for (const c of v.children) walk(c);
-        out.push('\n');
-        return;
-      }
-      for (const k of Object.keys(v)) {
-        if (PT_SKIP_KEYS.has(k)) continue;
-        walk(v[k]);
-      }
-    }
+    Object.keys(v)
+      .filter((k) => !k.startsWith('_') && !NON_CONTENT_FIELDS.has(k))
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+      .forEach((k) => walk(v[k]));
   };
-  const keys = [
-    ...CONTENT_FIELD_ORDER.filter((k) => k in doc),
-    ...Object.keys(doc).filter((k) => !CONTENT_FIELD_ORDER.includes(k) && !NON_CONTENT_FIELDS.has(k)),
-  ];
-  for (const k of keys) walk(doc[k]);
-  return out.join(' ').replace(/\s+/g, ' ').trim();
+  walk(doc);
+  return paragraphs.join('\n\n');
+}
+
+/** Extract the constitution text from the page HTML. Throws if it isn't there. */
+export function extractConstitution(html) {
+  const flight = extractFlightBuffer(html);
+  if (!flight) {
+    throw new Error('No RSC flight payload found on page (structure may have changed)');
+  }
+  const rows = parseFlightRows(flight);
+  const tBlobs = new Map();
+  for (const r of rows) if (r.type === 'T') tBlobs.set(r.id, r.text);
+
+  for (const r of rows) {
+    if ((r.type !== '[' && r.type !== '{') || !r.payload.includes('"chapters"')) continue;
+    let doc;
+    try { doc = findConstitutionDoc(JSON.parse(r.payload)); } catch { continue; }
+    if (doc) return renderConstitutionDoc(doc, tBlobs);
+  }
+  throw new Error('Constitution document not found in flight payload (structure may have changed)');
 }
 
 /**
@@ -205,37 +214,7 @@ export async function fetchConstitution() {
     throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
   }
 
-  const html = await response.text();
-
-  const flight = extractFlightBuffer(html);
-  if (!flight) {
-    throw new Error('No RSC flight payload found on page (structure may have changed)');
-  }
-  const rows = parseFlightRows(flight);
-  const tBlobs = new Map();
-  for (const r of rows) if (r.type === 'T') tBlobs.set(r.id, r.text);
-
-  const dataRow = rows.find(
-    (r) => (r.type === '[' || r.type === '{') && r.payload.includes('featureClaudeConstitution')
-  );
-  if (!dataRow) {
-    throw new Error('Constitution data not found in flight payload (structure may have changed)');
-  }
-  let doc;
-  try {
-    doc = findByType(JSON.parse(dataRow.payload), 'featureClaudeConstitution');
-  } catch (e) {
-    throw new Error(`Failed to parse constitution data row: ${e.message}`);
-  }
-  if (!doc) {
-    throw new Error('featureClaudeConstitution document not found in flight payload');
-  }
-
-  const text = renderConstitutionDoc(doc, tBlobs);
-  if (!text) {
-    throw new Error('Constitution extraction produced empty text');
-  }
-  return text;
+  return extractConstitution(await response.text());
 }
 
 /**
@@ -312,6 +291,9 @@ function normalizeWord(word) {
  * Split text into paragraphs based on sentence boundaries
  */
 function splitIntoParagraphs(text) {
+  if (text.includes('\n\n')) return text.split(/\n\n+/);
+
+  // Versions recorded before December 2026 were stored without paragraph breaks.
   // Split on period/exclamation/question followed by space and capital letter
   // This keeps sentences together as natural paragraphs
   const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z])/);
@@ -463,6 +445,8 @@ Pay special attention to:
 
 Even small or subtle changes can be highly significant. Only ignore purely syntactic, grammatical, or formatting changes that clearly don't affect meaning. When in doubt, mention it.
 
+The comparison is paragraph by paragraph, so a passage that was moved or heavily rewritten can show up as one REMOVED and one ADDED paragraph. Before saying that something was removed, check whether the added text says it elsewhere in other words.
+
 Explain what changed and why it might matter. Be thorough.
 
 CHANGES:
@@ -480,7 +464,7 @@ Provide only the summary, no preamble.`;
       },
       body: JSON.stringify({
         model: process.env.ANTHROPIC_MODEL || 'claude-opus-4-5-20251101',
-        max_tokens: 1024,
+        max_tokens: 4096,
         messages: [{ role: 'user', content: prompt }]
       })
     });
