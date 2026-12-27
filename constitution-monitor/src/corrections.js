@@ -14,6 +14,7 @@
 // `hideDiff` (optional): also hide the entry's (misleading or noisy) change
 //   stats and AI summary, showing only this note. 'critical' and 'warning'
 //   entries hide them automatically; set this on a 'note' to do the same.
+// `links` (optional): [{ text, url }] shown under the note.
 // ---------------------------------------------------------------------------
 
 export const CORRECTIONS = {
@@ -78,6 +79,45 @@ export const CORRECTIONS = {
       'picked up. The large apparent difference from older versions reflects this change ' +
       'in how the page is read — not an edit to the constitution. Normal change tracking ' +
       'resumes from here.',
+  },
+
+  // 2026-10-21 and 2026-11-06 — same words as 2026-06-02 plus an image's file type.
+  '77fe62e0c73f': {
+    severity: 'warning',
+    title: 'Correction: this was a monitoring bug — not a real change',
+    body:
+      'The constitution was not changed on this date. The page’s underlying data ' +
+      'changed in ways readers don’t see (an image’s file type, "image/svg+xml", and ' +
+      'the order the content is listed in), and the monitor mistook that for an edit. ' +
+      'Every word of the constitution is the same as in the 2026-06-02 version. Kept, ' +
+      'with this correction, for transparency.',
+  },
+
+  // 2026-10-24 and 2026-11-07 — same words again, page data in a different order.
+  '7b03fe733bf9': {
+    severity: 'warning',
+    title: 'Correction: this was a monitoring bug — not a real change',
+    body:
+      'The constitution was not changed on this date, and its sections were not ' +
+      'reordered. The page’s underlying data listed the same content in a different ' +
+      'order, and the monitor followed that order instead of the order readers see. ' +
+      'Every word is the same as in the 2026-06-02 version. The monitor now reads the ' +
+      'sections in a fixed order. Kept, with this correction, for transparency.',
+  },
+
+  // 2026-12-21 — constitution v2.
+  '5424cda6bbc1': {
+    severity: 'note',
+    title: 'Version 2 of the constitution',
+    body:
+      'On December 21, 2026 Anthropic replaced the January 2026 constitution with a ' +
+      'second version. It is a rewrite, a little over half as long as the first, so most ' +
+      'paragraphs show as added, removed or replaced. A passage listed as removed may ' +
+      'have been moved or reworded elsewhere in the document.',
+    links: [
+      { text: 'Anthropic’s announcement', url: 'https://www.anthropic.com/news/updating-claudes-constitution' },
+      { text: 'Anthropic’s changelog', url: 'https://github.com/anthropics/claude-constitution/blob/main/CHANGELOG.md' },
+    ],
   },
 };
 

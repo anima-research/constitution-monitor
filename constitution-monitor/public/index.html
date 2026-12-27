@@ -251,6 +251,8 @@
     .correction-banner { border-radius: 8px; padding: 0.85rem 1rem; margin: 0.6rem 0; border: 1px solid var(--border); }
     .correction-banner .correction-title { font-weight: 600; font-size: 0.9rem; margin-bottom: 0.35rem; }
     .correction-banner .correction-body { font-size: 0.85rem; line-height: 1.55; color: var(--text-secondary); }
+    .correction-banner .correction-links { font-size: 0.85rem; margin-top: 0.5rem; }
+    .correction-banner .correction-links a { color: var(--accent); }
     .correction-banner.critical { background: rgba(248,113,113,0.12); border-color: var(--red); }
     .correction-banner.critical .correction-title { color: var(--red); }
     .correction-banner.warning { background: rgba(212,165,116,0.12); border-color: var(--accent-dim); }
@@ -332,7 +334,7 @@
     </main>
 
     <footer>
-      <p>Summaries (but not the notes and corrections) by Claude Opus 4.5 — the first model trained with an early version of this constitution.</p>
+      <p>Summaries (but not the notes and corrections) by Claude Opus 4.5 — the first model trained with an early version of this constitution. The Version 2 summary is by Claude Opus 5.6.</p>
       <p>Maintained by <a href="https://animalabs.ai" target="_blank">Anima</a></p>
     </footer>
   </div>
@@ -351,6 +353,7 @@
       return `<div class="correction-banner ${sev}">
         <div class="correction-title">${icon} ${escapeHtml(c.title || 'Correction')}</div>
         <div class="correction-body">${escapeHtml(c.body || '')}</div>
+        ${c.links ? `<div class="correction-links">${c.links.map(l => `<a href="${escapeHtml(l.url)}" target="_blank">${escapeHtml(l.text)}</a>`).join(' · ')}</div>` : ''}
       </div>`;
     }
 
